@@ -4,13 +4,23 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mailcandor"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Official Python SDK for the Mailcandor email API"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Zorixo Ventures Ltd" }]
 requires-python = ">=3.9"
 dependencies = []
 keywords = ["email", "mailcandor", "transactional", "api"]
+
+[project.urls]
+Homepage = "https://mailcandor.com"
+Documentation = "https://docs.mailcandor.com"
+Repository = "https://github.com/zorixo/mailcandor-python"
+
+[tool.hatch.version]
+path = "src/mailcandor/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mailcandor"]

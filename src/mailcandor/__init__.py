@@ -17,10 +17,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Union
 
 __all__ = ["Client", "MailcandorError", "verify_webhook"]
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 Json = Dict[str, Any]
 
@@ -132,6 +132,38 @@ class _Reviews(_Area):
         return self._c.request("POST", self._p(id, "reply"), params)
 
 
+class _Contacts:
+    """People in an audience. contact is a contact's id or email address."""
+
+    def __init__(self, client: "Client"):
+        self._c = client
+
+    @staticmethod
+    def _p(audience_id: str, *contact: str) -> str:
+        return "/".join(["audiences", urllib.parse.quote(audience_id, safe=""), "contacts", *[urllib.parse.quote(x, safe="") for x in contact]])
+
+    def create(self, audience_id: str, params: Mapping[str, Any]) -> Json:
+        return self._c.request("POST", self._p(audience_id), params)
+
+    def list(self, audience_id: str, **params: Any) -> Json:
+        return self._c.request("GET", self._p(audience_id), query=params)
+
+    def get(self, audience_id: str, contact: str) -> Json:
+        return self._c.request("GET", self._p(audience_id, contact))
+
+    def update(self, audience_id: str, contact: str, params: Mapping[str, Any]) -> Json:
+        return self._c.request("PATCH", self._p(audience_id, contact), params)
+
+    def remove(self, audience_id: str, contact: str) -> Json:
+        return self._c.request("DELETE", self._p(audience_id, contact))
+
+
+class _Broadcasts(_Area):
+    def send(self, id: str, scheduled_at: Optional[Union[str, datetime]] = None) -> Json:
+        """Send to every subscribed contact, now or at scheduled_at."""
+        return self._c.request("POST", self._p(id, "send"), _body({"scheduled_at": scheduled_at}) if scheduled_at else {})
+
+
 Transport = Callable[[str, str, Dict[str, str], Optional[bytes], float], "tuple[int, bytes]"]
 
 
@@ -160,6 +192,12 @@ class Client:
         self.receiving = _Receiving(self, "emails/receiving")
         self.suppressions = _Area(self, "suppressions")
         self.reviews = _Reviews(self, "reviews")
+        self.audiences = _Area(self, "audiences")
+        self.contacts = _Contacts(self)
+        self.topics = _Area(self, "topics")
+        self.broadcasts = _Broadcasts(self, "broadcasts")
+        self.templates = _Area(self, "templates")
+        self.audit_events = _Area(self, "audit-events")
 
     def whoami(self) -> Json:
         return self.request("GET", "whoami")
@@ -184,7 +222,10 @@ class Client:
             status, raw = self._transport(method, url, headers, data, self._timeout)
         except OSError as e:
             raise MailcandorError(str(e), "network_error") from e
-        parsed = json.loads(raw) if raw else {}
+        try:
+            parsed = json.loads(raw) if raw else {}
+        except ValueError:  # an HTML error page from something in between
+            raise MailcandorError(f"HTTP {status}: the reply was not JSON", "http_error", None, status) from None
         if status >= 400:
             err = parsed.get("error", {}) if isinstance(parsed, dict) else {}
             raise MailcandorError(err.get("message", f"HTTP {status}"), err.get("type", "http_error"), err.get("field"), status)
@@ -199,7 +240,7 @@ def verify_webhook(payload: str, headers: Mapping[str, str], secret: str, tolera
     sigs = h.get("webhook-signature") or h.get("svix-signature")
     if not (msg_id and ts and sigs):
         raise MailcandorError("Missing webhook signature headers", "invalid_signature")
-    if abs(time.time() - int(ts)) > tolerance:
+    if not ts.isdigit() or abs(time.time() - int(ts)) > tolerance:
         raise MailcandorError("Webhook timestamp is too old or too far ahead", "invalid_signature")
     key = base64.b64decode(secret.split("_", 1)[1] if secret.startswith(("mcws_", "whsec_")) else secret)
     expected = base64.b64encode(hmac.new(key, f"{msg_id}.{ts}.{payload}".encode(), hashlib.sha256).digest()).decode()

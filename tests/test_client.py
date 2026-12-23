@@ -48,6 +48,22 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(t.calls[2][0], "POST")
         self.assertEqual(t.calls[3][1], "https://example.test/v1/emails/e9/cancel")
 
+    def test_contacts_and_broadcasts(self):
+        t = Fake()
+        c = mailcandor.Client("k", transport=t)
+        c.contacts.update("a1", "jo+x@b.test", {"first_name": "Jo"})
+        c.broadcasts.send("b1")
+        c.broadcasts.send("b1", scheduled_at=datetime(2030, 1, 1, tzinfo=timezone.utc))
+        self.assertEqual(t.calls[0][:2], ("PATCH", "https://api.mailcandor.com/v1/audiences/a1/contacts/jo%2Bx%40b.test"))
+        self.assertEqual(t.calls[1][3], {})
+        self.assertEqual(t.calls[2][3], {"scheduled_at": "2030-01-01T00:00:00+00:00"})
+
+    def test_html_error_page_is_a_mailcandor_error(self):
+        c = mailcandor.Client("k", transport=Fake(502, b"<html>Bad gateway</html>"))
+        with self.assertRaises(mailcandor.MailcandorError) as ctx:
+            c.whoami()
+        self.assertEqual(ctx.exception.status, 502)
+
     def test_verify_webhook(self):
         raw = b"k" * 32
         secret = "mcws_" + base64.b64encode(raw).decode()
